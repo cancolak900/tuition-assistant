@@ -6,14 +6,9 @@ A conversational assistant for university students. It answers questions about t
 
 An LLM (Google Gemini, real function calling) picks the tools. The agent runs each call and returns the results to the model, so every answer is grounded:
 - **Policy questions** go to an **MCP server** with a BM25 index of the policy document.
-- **Live data and payments** go to a **REST API through a Kong API gateway**. The data lives in PostgreSQL on Amazon RDS.
+- **Live data and payments** go to a **REST API through a Kong API gateway**. The data is stored in PostgreSQL (Amazon RDS when it was deployed).
 
-| | |
-|---|---|
-| **Live demo** | **https://tuition.cancolak.dev** (AWS EC2 + RDS, HTTPS) |
-| **API gateway base URL** | `https://tuition.cancolak.dev/api/v1` (fallback without TLS: `http://18.153.247.247/api/v1`) |
-| **Swagger UI** | https://tuition.cancolak.dev/api/v1/docs · [docs/openapi.json](docs/openapi.json) |
-| **Demo video** | https://www.youtube.com/watch?v=MJSPkEC_o8E (narration in Turkish) |
+> **Archived.** The project ran on AWS (EC2 + RDS, `eu-central-1`) from 2026-11-18 to 2026-12-10 and was then shut down, so `tuition.cancolak.dev` no longer answers. The screenshots and logs from the live system are kept in [docs/evidence](docs/evidence) (§13). The stack still runs locally ([§10](#10-run-it-locally)) and can be redeployed with the [AWS deployment guide](docs/04_Deployment_Guide.md). The API contract is in [docs/openapi.json](docs/openapi.json).
 
 ---
 
@@ -103,11 +98,11 @@ The full design (contracts, data model, sequence diagrams, ADRs) is in [docs/02_
 - Students S1004–S1030 have tuition but no login, so the unpaid list spans several pages.
 - [seed/sample_batch.csv](services/tuition-api/seed/sample_batch.csv) mixes valid rows with deliberately invalid ones for the batch upload.
 - The seed is idempotent: `python -m seed.seed` never duplicates rows.
-- The demo data on AWS can be restored with `bash scripts/deploy.sh reset-data`.
+- On a deployed server, `bash scripts/deploy.sh reset-data` restores the demo data.
 
 ## 4. API gateway: URL, routes, errors
 
-**Gateway URL:** `https://tuition.cancolak.dev`. All public routes are versioned under `/api/v1`. Config: [gateway/kong.yml.template](gateway/kong.yml.template).
+**Gateway URL:** `http://localhost` when run locally (it was `https://tuition.cancolak.dev` while deployed). All public routes are versioned under `/api/v1`. Config: [gateway/kong.yml.template](gateway/kong.yml.template).
 
 | Public route (Kong) | Upstream | Gateway policy |
 |---|---|---|
@@ -130,7 +125,7 @@ Every response carries an `X-Request-ID` header (Kong correlation-id). The agent
 - A client-supplied `X-RateLimit-Student` header is overwritten, so it cannot be used to get around the limit.
 - The fourth call of the day for the same student gets `429`, even from a different IP. Another student has a separate counter. The day is the calendar day in UTC.
 
-**Error responses** (captured from the running system):
+**Error responses** (captured from the deployed system):
 
 ```http
 GET /api/v1/banking/tuition/S1001            (no token: rejected by Kong)
@@ -181,7 +176,7 @@ The tuition row is locked during a payment (`SELECT … FOR UPDATE`), so concurr
 
 **Batch upload** processes every row on its own and reports processed / succeeded / failed counts, plus the row number and reason for each failure.
 
-Contract details: [docs/02_Technical_Design.md §5](docs/02_Technical_Design.md#5-rest-api-contract-v1), [Swagger UI](https://tuition.cancolak.dev/api/v1/docs), [openapi.json](docs/openapi.json).
+Contract details: [docs/02_Technical_Design.md §5](docs/02_Technical_Design.md#5-rest-api-contract-v1), [openapi.json](docs/openapi.json), Swagger UI at `/api/v1/docs` on a running stack.
 
 ## 6. Authentication and authorization
 
@@ -297,27 +292,29 @@ Unit tests cover **every REST API operation** with success and failure/edge case
 - **CI:** [GitHub Actions](https://github.com/cancolak900/tuition-assistant/actions/workflows/ci.yml) runs all four suites on every push. Full output of a green run: [docs/evidence/unit-tests-ci.log](docs/evidence/unit-tests-ci.log).
 - **Test plan:** [docs/03_Test_Plan.md](docs/03_Test_Plan.md). §2 maps every operation to its success and failure tests, and the `test_plan_traceability.py` files check that each planned case exists.
 
-**End-to-end checks** against a running stack, local or cloud:
+**End-to-end checks** against a running stack, local or cloud (replace the URL with your deployment's address):
 
 ```bash
-bash scripts/smoke.sh https://tuition.cancolak.dev        # gateway: health, login, JWT, 401/403, mobile 429, closed ports, Swagger, web
-python scripts/scenarios.py --base-url https://tuition.cancolak.dev --yes   # agent scenarios A1–A6 with the real LLM
+bash scripts/smoke.sh http://localhost        # gateway: health, login, JWT, 401/403, mobile 429, closed ports, Swagger, web
+python scripts/scenarios.py --base-url http://localhost --yes   # agent scenarios A1–A6 with the real LLM
 ```
 
 `smoke.sh` needs only bash and curl. `scenarios.py` uses only the Python standard library. Without `--yes`, it asks before the confirmed payment in A4.
 
 ## 12. Reproducing the results
 
+Start the stack locally ([§10](#10-run-it-locally)) or deploy it ([guide](docs/04_Deployment_Guide.md)) first; the commands below use `http://localhost`.
+
 1. **Unit tests:** run the commands in [§11](#11-tests), or open the latest CI run.
-2. **Gateway:** run `bash scripts/smoke.sh https://tuition.cancolak.dev`. All checks should pass: 401 without a token, 200 with one, 403 for another student, 429 on the 4th mobile call, backend ports closed.
-3. **Agent scenarios:** run `python scripts/scenarios.py --base-url https://tuition.cancolak.dev --yes`. It covers:
+2. **Gateway:** run `bash scripts/smoke.sh http://localhost`. All checks should pass: 401 without a token, 200 with one, 403 for another student, 429 on the 4th mobile call, backend ports closed.
+3. **Agent scenarios:** run `python scripts/scenarios.py --base-url http://localhost --yes`. It covers:
    - A1 MCP-only
    - A2 REST-only
    - A3 combined
    - A4 payment with confirmation
    - A5 refusal of another student's data
    - A6 mobile 429
-4. **By hand in the web UI** (https://tuition.cancolak.dev):
+4. **By hand in the web UI** (http://localhost):
    1. Sign in as `s1001`.
    2. Ask "When is the Fall payment deadline?", "What is my balance?" and "Can I pay my Fall balance in installments?".
    3. Open the tool trace under each answer.
@@ -329,7 +326,7 @@ The scenarios change the demo data (A4 pays $500 for S1001). Run `bash scripts/d
 
 ## 13. Evidence
 
-All files are in [docs/evidence](docs/evidence).
+All files are in [docs/evidence](docs/evidence). The AWS files were recorded while the system was deployed (2026-11-18 to 2026-12-10).
 
 <p>
   <img src="docs/evidence/live-a3-combined.jpg" alt="Combined MCP + REST answer with tool trace" width="49%">
@@ -338,7 +335,7 @@ All files are in [docs/evidence](docs/evidence).
 
 | What | File |
 |---|---|
-| **Live system screenshots** (https://tuition.cancolak.dev, tool trace open) | A1 MCP-only: [live-a1-mcp-only.jpg](docs/evidence/live-a1-mcp-only.jpg) · A2 API-only: [live-a2-rest-only.jpg](docs/evidence/live-a2-rest-only.jpg) · A3 combined: [live-a3-combined.jpg](docs/evidence/live-a3-combined.jpg) · A4 confirmation card: [live-a4-confirmation-card.jpg](docs/evidence/live-a4-confirmation-card.jpg) → confirmed payment: [live-a4-payment-confirmed.jpg](docs/evidence/live-a4-payment-confirmed.jpg) · A5 refusal: [live-a5-refusal.jpg](docs/evidence/live-a5-refusal.jpg) |
+| **Live system screenshots** (taken on the AWS deployment, tool trace open) | A1 MCP-only: [live-a1-mcp-only.jpg](docs/evidence/live-a1-mcp-only.jpg) · A2 API-only: [live-a2-rest-only.jpg](docs/evidence/live-a2-rest-only.jpg) · A3 combined: [live-a3-combined.jpg](docs/evidence/live-a3-combined.jpg) · A4 confirmation card: [live-a4-confirmation-card.jpg](docs/evidence/live-a4-confirmation-card.jpg) → confirmed payment: [live-a4-payment-confirmed.jpg](docs/evidence/live-a4-payment-confirmed.jpg) · A5 refusal: [live-a5-refusal.jpg](docs/evidence/live-a5-refusal.jpg) |
 | Unit tests (green CI run, all suites) | [unit-tests-ci.log](docs/evidence/unit-tests-ci.log) |
 | Agent scenarios on AWS: MCP-only, API-only, combined, confirmed payment, refusal, 429 (tool traces included) | [scenarios-aws.log](docs/evidence/scenarios-aws.log) · local run: [scenarios-local.log](docs/evidence/scenarios-local.log) |
 | Gateway smoke test on AWS (protected route 401/200, 403, 429, closed ports) | [smoke-aws.log](docs/evidence/smoke-aws.log) · local: [smoke-local.log](docs/evidence/smoke-local.log) |
@@ -352,23 +349,23 @@ All files are in [docs/evidence](docs/evidence).
 
 ## 14. Cloud deployment
 
-The whole stack runs on **AWS** (`eu-central-1`):
+From 2026-11-18 to 2026-12-10 the whole stack ran on **AWS** (`eu-central-1`). All AWS resources were deleted on 2026-12-10 so they no longer cost money. The setup was:
 
 | Resource | Details |
 |---|---|
-| EC2 `t3.small` | Ubuntu 24.04, Elastic IP `18.153.247.247`. Runs Caddy, Kong, the web UI, the Tuition API, the agent and the MCP server with [docker-compose.prod.yml](docker-compose.prod.yml). |
+| EC2 `t3.small` | Ubuntu 24.04 with an Elastic IP. Ran Caddy, Kong, the web UI, the Tuition API, the agent and the MCP server with [docker-compose.prod.yml](docker-compose.prod.yml). |
 | Amazon RDS | PostgreSQL 16, `db.t4g.micro`, not publicly accessible. Its security group only admits the EC2 instance on 5432, and connections use TLS (`sslmode=require`). |
-| DNS and TLS | `tuition.cancolak.dev` → Elastic IP (Cloudflare DNS). Caddy gets and renews a Let's Encrypt certificate and redirects HTTP to HTTPS. |
+| DNS and TLS | `tuition.cancolak.dev` → Elastic IP (Cloudflare DNS). Caddy got and renewed a Let's Encrypt certificate and redirected HTTP to HTTPS. |
 | Secrets | `.env` on the server (mode 600), never committed. |
 
-Deploying is `git clone` → `bash scripts/deploy.sh install` → `deploy.sh env` → `deploy.sh up --seed`. The step-by-step console walkthrough (EC2, Elastic IP, RDS, security groups, domain, verification, teardown) is in [docs/04_Deployment_Guide.md](docs/04_Deployment_Guide.md).
+To deploy it again: `git clone` → `bash scripts/deploy.sh install` → `deploy.sh env` → `deploy.sh up --seed`. The step-by-step console walkthrough (EC2, Elastic IP, RDS, security groups, domain, verification, teardown) is in [docs/04_Deployment_Guide.md](docs/04_Deployment_Guide.md).
 
 ## 15. Costs
 
 | Item | Cost |
 |---|---|
 | LLM (Gemini API) | **$0**: free tier, no billing account. The free tier is rate-limited per model and minute, so the agent falls back to lighter models. Unit tests and CI use a fake LLM, so testing costs nothing. |
-| AWS EC2 `t3.small` + RDS `db.t4g.micro` + public IPv4 + 40 GB storage | about **$1.2 per day**, covered by AWS free-plan credits. A budget alert is set. Stop or delete the resources after the demo period ([guide §9](docs/04_Deployment_Guide.md#9-cost-and-teardown)). |
+| AWS EC2 `t3.small` + RDS `db.t4g.micro` + public IPv4 + 40 GB storage | about **$1.2 per day** while it ran, covered by AWS free-plan credits. The resources were deleted on 2026-12-10, so it now costs $0 ([guide §9](docs/04_Deployment_Guide.md#9-cost-and-teardown)). |
 | Domain `cancolak.dev` | about $12 per year (optional; the IP address works too) |
 | MCP search | $0: BM25 full-text index, no embedding API |
 
@@ -402,7 +399,7 @@ Deploying is `git clone` → `bash scripts/deploy.sh install` → `deploy.sh env
    | 429 | rate limit |
 
 10. **Agent conversations** are kept in memory for 30 minutes of inactivity. A pending payment expires after 5 minutes.
-11. **Deployment:** a single EC2 host with Docker Compose plus managed RDS is enough for this scale. There is no auto-scaling or multi-AZ setup.
+11. **Deployment:** a single EC2 host with Docker Compose plus managed RDS was enough for this scale. There is no auto-scaling or multi-AZ setup.
 
 ## 17. Design decisions
 
